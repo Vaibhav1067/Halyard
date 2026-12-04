@@ -23,6 +23,19 @@ Requests/second, P16, after the Phase 9 optimizations:
 | LPUSH | 637k | 772k | 519k | 513k |
 | ZADD  | 617k | 707k | 597k | 725k |
 
+Latency with **one client, one request at a time** (`-c 1`, 50,000 requests), in ms.
+Raw output is in `benchmarks/results-latency.csv`:
+
+| | Ours p50 | Ours p99 | Redis p50 | Redis p99 |
+|---|---:|---:|---:|---:|
+| SET, no persistence | 0.103 | 0.423 | 0.087 | 0.351 |
+| GET, no persistence | 0.095 | 0.367 | 0.087 | 0.367 |
+| SET, AOF everysec   | 0.103 | 0.399 | 0.111 | 0.455 |
+| GET, AOF everysec   | 0.087 | 0.327 | 0.095 | 0.351 |
+
+Without queueing, per-request latency is within about 20% of Redis at both the median
+and p99, and lower in the everysec runs. Most of a ~0.1 ms round trip is the Docker network.
+
 - **P1 (one request per round trip):** both servers reach 40–53k req/s. This is bound
   by network round trips, and ours is within 80–90% of Redis.
 - **P16 SET p99 latency:** ours went from 4.1 ms to 2.0 ms with persistence off;

@@ -14,11 +14,13 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,13 +30,26 @@ import (
 	"github.com/tzar-beep/Halyard/internal/server"
 )
 
+var usedPorts sync.Map
+
+// freeAddr hands out ports below the kernel's ephemeral range (32768+ on Linux,
+// 49152+ on Windows), from a range of this package's own and never twice: an
+// ephemeral port can go to an outgoing connection between this check and the
+// server binding it, and test packages run in parallel.
 func freeAddr(t *testing.T) string {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for i := 0; i < 100; i++ {
+		port := 20000 + mrand.IntN(3000)
+		if _, dup := usedPorts.LoadOrStore(port, true); dup {
+			continue
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			defer ln.Close()
+			return ln.Addr().String()
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 func cmd(args ...string) string {
@@ -134,7 +149,10 @@ func TestDemoAPIKillLeader(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ln, _ := net.Listen("tcp", p.ClientAddr)
+		ln, err := net.Listen("tcp", p.ClientAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
 		go s.Serve(ln)
 		t.Cleanup(func() { s.Close() })
 	}

@@ -37,6 +37,7 @@ type Server struct {
 	disp   *command.Dispatcher
 	pm     *persistence.Manager // nil when persistence is disabled
 	node   *cluster.Node        // non-nil in cluster mode
+	ps     *pubsub
 
 	mu    sync.Mutex
 	ln    net.Listener
@@ -72,6 +73,7 @@ type Config struct {
 // finish applies settings common to every mode.
 func (s *Server) finish(cfg Config) (*Server, error) {
 	s.cfg = cfg
+	s.ps = newPubSub()
 	if s.router != nil {
 		s.router.SetUsers(cfg.Users)
 	} else {
@@ -220,6 +222,12 @@ func (s *Server) handle(c net.Conn) {
 	r, w := resp.NewReader(c), resp.NewWriter(c)
 	var sess command.Session
 	defer s.h.CloseSession(&sess)
+	var mu sync.Mutex // held while this loop writes; publishers take it to deliver messages
+	sub := &subscriber{mu: &mu, w: w, c: c, chans: map[string]bool{}, pats: map[string]bool{}}
+	defer func() {
+		s.ps.unsubscribe(sub, false, nil, false)
+		s.ps.unsubscribe(sub, true, nil, false)
+	}()
 	for {
 		args, err := r.ReadCommand()
 		if err != nil {
@@ -238,10 +246,17 @@ func (s *Server) handle(c net.Conn) {
 		}
 		t0 := time.Now()
 		name, known := command.Name(args[0])
-		if name == "info" && (sess.Authed || !s.authRequired()) {
+		mu.Lock()
+		switch {
+		case s.pubsubCmd(sub, &sess, name, args):
+		case name == "info" && (sess.Authed || !s.authRequired()):
 			s.info(w, args)
-		} else if err := s.h.Dispatch(w, &sess, args); err != nil {
+		default:
+			err = s.h.Dispatch(w, &sess, args)
+		}
+		if err != nil {
 			// Unpersisted write: drop the connection without flushing the reply.
+			mu.Unlock()
 			log.Printf("conn %s: %v", c.RemoteAddr(), err)
 			return
 		}
@@ -249,9 +264,11 @@ func (s *Server) handle(c net.Conn) {
 		metrics.CountCommand(name, known)
 		// Flush only once the pipeline is drained: batches replies to pipelined requests.
 		if r.Buffered() == 0 {
-			if err := w.Flush(); err != nil {
-				return
-			}
+			err = w.Flush()
+		}
+		mu.Unlock()
+		if err != nil {
+			return
 		}
 	}
 }

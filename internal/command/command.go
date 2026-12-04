@@ -132,7 +132,8 @@ func init() {
 	for n := range table {
 		names[n] = n
 	}
-	for _, n := range []string{"auth", "multi", "exec", "discard", "watch", "unwatch", "raft", "delexpired", "txn"} {
+	for _, n := range []string{"auth", "multi", "exec", "discard", "watch", "unwatch", "raft", "delexpired", "txn",
+		"subscribe", "unsubscribe", "psubscribe", "punsubscribe", "publish", "pubsub"} {
 		names[n] = n
 	}
 }

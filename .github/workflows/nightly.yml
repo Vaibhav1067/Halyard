@@ -9,26 +9,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27"
+          cache: false # no dependencies, so nothing to cache
       - name: Raft simulation sweep (5000 seeds)
         env:
           SEEDS: "5000"
         run: go test -count=1 -timeout 50m ./internal/raft
   jepsen:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27"
+          cache: false # no dependencies, so nothing to cache
       - name: linearizability under faults (5 x 60s)
         env:
           JEPSEN_SECONDS: "60"
         run: go test -count=5 -timeout 25m -v ./tests/jepsen
+      - name: linearizability during live slot migration (120s)
+        env:
+          JEPSEN_SECONDS: "120"
+        run: go test -count=1 -timeout 10m -v -run TestLinearizableDuringMigration ./tests/shard
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -41,10 +47,11 @@ jobs:
           - ./internal/persistence FuzzDecodeSnapshot
           - ./internal/shard FuzzDecodeDump
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27"
+          cache: false # no dependencies, so nothing to cache
       - name: fuzz
         run: |
           set -- ${{ matrix.target }}

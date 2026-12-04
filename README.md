@@ -1,5 +1,10 @@
 # Halyard
 
+[![ci](https://github.com/Vaibhav1067/Halyard/actions/workflows/ci.yml/badge.svg)](https://github.com/Vaibhav1067/Halyard/actions/workflows/ci.yml)
+[![nightly](https://github.com/Vaibhav1067/Halyard/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vaibhav1067/Halyard/actions/workflows/nightly.yml)
+![Go 1.27](https://img.shields.io/badge/go-1.27-00ADD8)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 A Redis-compatible database written from scratch in Go with no external
 dependencies. It runs as a single node with AOF and snapshots, as a Raft-replicated
 cluster, or as a sharded multi-Raft cluster. Testing goes beyond unit tests:
@@ -38,7 +43,7 @@ crashed, a candidate is campaigning, and every replica's log is shown by term.
 | | |
 |---|---|
 | **Protocol** | RESP2 over TCP and TLS, pipelining, inline commands. Unmodified `redis-cli`, `redis-benchmark` and cluster clients work. |
-| **Data types** | strings, lists, hashes, sets, sorted sets (hand-written skiplist with rank spans), TTLs, `MULTI/EXEC/WATCH`, about 70 commands |
+| **Data types** | strings, lists, hashes, sets, sorted sets (hand-written skiplist with rank spans), TTLs, `MULTI/EXEC/WATCH`, Pub/Sub with patterns, about 75 commands |
 | **Durability** | Checksummed append-only file (always/everysec/no, group commit), copy-on-write snapshots, segmented AOF with crash-safe rotation |
 | **Consensus** | Raft written from scratch: PreVote, CheckQuorum, ReadIndex linearizable reads, snapshots/InstallSnapshot, membership changes, leadership transfer |
 | **Sharding** | 16,384 hash slots over multiple Raft groups, `MOVED`/`ASK`, `CLUSTER SLOTS`, **live slot migration** with no lost or duplicated writes |
@@ -59,9 +64,11 @@ GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/raft.wasm ./cmd/p
 |---|---|
 | Raft simulator: message loss, duplication and reordering, partitions, crashes (including in the middle of a disk write), compaction, leadership transfer | 2,000 seeds × 3- and 5-node clusters; election safety, state-machine safety and linearizable reads checked after every step |
 | Jepsen-style test on a real TCP cluster with partitions, leader kills and restarts | ~15k operations per 90 s, **linearizable**. With ReadIndex deliberately disabled, the same harness catches the stale reads. |
+| Linearizability during live slot migration | a slot migrated between groups every ~100 ms under 6 concurrent clients: 93 migrations, ~16k acknowledged writes in 30 s, **linearizable** |
 | Leader failover | ~400 ms with test timeouts, ~1.3 s with production timeouts; **0 lost** acknowledged writes out of 823 written during a leader kill |
 | Differential test against Redis 7 | 400,000 random commands with byte-identical replies (it also found a [bug in Redis itself](docs/bugs.md#3-a-bug-in-redis-lset-truncates-its-index-to-32-bits)) |
 | Throughput vs. Redis 7 (`redis-benchmark`, P16) | SET 83–95%, GET 89%, LPUSH ~100%; see [docs/benchmarks.md](docs/benchmarks.md) |
+| Single-client latency vs. Redis 7 | p50 ~0.1 ms and p99 ~0.4 ms for SET and GET, within ~20% of Redis |
 | Fuzzing | parser, Raft messages, WAL, snapshot and dump decoders |
 
 The simulator found two real Raft bugs before they shipped. Both are written up in
@@ -106,7 +113,8 @@ bash benchmarks/compare.sh                            # redis-benchmark vs Redis
 - [Benchmarks](docs/benchmarks.md)
 - [Development phases](PHASES.md)
 
-Not supported: Lua, Pub/Sub, streams, RESP3, and Redis's RDB file format.
+Not supported: Lua, streams, RESP3, and Redis's RDB file format. Pub/Sub is per node:
+`PUBLISH` reaches subscribers on the node that received it, not the whole cluster.
 
 ## License
 

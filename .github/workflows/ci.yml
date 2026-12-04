@@ -11,16 +11,23 @@ jobs:
         image: redis:7
         ports: ["6400:6379"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: "1.27"
+          cache: false # no dependencies, so nothing to cache
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go build ./...
       - name: tests (race detector)
-        run: go test -race -short -count=1 ./...
+        # Failing tests are surfaced as annotations so they are visible without the raw log.
+        run: |
+          set +e
+          go test -race -short -count=1 ./... 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          grep -E -- '--- FAIL|^panic:|DATA RACE|_test.go:[0-9]+:' test.log | head -20 | sed 's/^/::error::/'
+          exit $status
       - name: differential test against Redis 7
         env:
           REDIS_ADDR: 127.0.0.1:6400

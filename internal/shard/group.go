@@ -93,12 +93,21 @@ func (g *GroupSM) guard(tx *store.Tx, args [][]byte, asking bool) string {
 			return ""
 		case present == 0:
 			// The key is gone (moved) or new: it belongs to the target now.
-			return fmt.Sprintf("ASK %d %s", slot, g.addrOf(ss.peer))
+			return redirect("ASK", slot, g.addrOf(ss.peer))
 		default:
 			return "TRYAGAIN Multiple keys request during rehashing of slot"
 		}
 	}
-	return fmt.Sprintf("MOVED %d %s", slot, g.addrOf(g.metaOf(slot).Owner))
+	return redirect("MOVED", slot, g.addrOf(g.metaOf(slot).Owner))
+}
+
+// redirect builds a MOVED/ASK reply, or CLUSTERDOWN while the target group has no
+// leader: a redirect with an empty address would break clients.
+func redirect(kind string, slot int, addr string) string {
+	if addr == "" {
+		return "CLUSTERDOWN The cluster is down"
+	}
+	return fmt.Sprintf("%s %d %s", kind, slot, addr)
 }
 
 // ApplyCommand handles migration commands, then ordinary commands.

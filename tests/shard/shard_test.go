@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tzar-beep/Halyard/internal/cluster"
+	"github.com/tzar-beep/Halyard/internal/linearize"
 	"github.com/tzar-beep/Halyard/internal/raft"
 	"github.com/tzar-beep/Halyard/internal/server"
 	"github.com/tzar-beep/Halyard/internal/shard"
@@ -24,13 +27,26 @@ const (
 	tick = 20 * time.Millisecond
 )
 
+var usedPorts sync.Map
+
+// freeAddr hands out ports below the kernel's ephemeral range (32768+ on Linux,
+// 49152+ on Windows), from a range of this package's own and never twice: an
+// ephemeral port can go to an outgoing connection between this check and the
+// server binding it, and test packages run in parallel.
 func freeAddr(t *testing.T) string {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for i := 0; i < 100; i++ {
+		port := 29000 + rand.IntN(3000)
+		if _, dup := usedPorts.LoadOrStore(port, true); dup {
+			continue
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			defer ln.Close()
+			return ln.Addr().String()
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free port")
+	return ""
 }
 
 type tnode struct {
@@ -342,6 +358,90 @@ func TestLiveMigration(t *testing.T) {
 		if n := nd.srv.Router().KeysInSlot(src, slot); n != 0 {
 			t.Fatalf("source group still holds %d keys of slot %d", n, slot)
 		}
+	}
+}
+
+// TestLinearizableDuringMigration checks a register history for linearizability
+// while the slot holding its keys is migrated back and forth between groups.
+func TestLinearizableDuringMigration(t *testing.T) {
+	duration := 6 * time.Second
+	if testing.Short() {
+		duration = 2 * time.Second
+	}
+	if v := os.Getenv("JEPSEN_SECONDS"); v != "" {
+		n, _ := strconv.Atoi(v)
+		duration = time.Duration(n) * time.Second
+	}
+	nodes := startCluster(t, 3, 3)
+	keys := []string{"{lin}x", "{lin}y", "{lin}z"}
+	slot := shard.KeySlot([]byte(keys[0]))
+
+	start := time.Now()
+	now := func() int64 { return int64(time.Since(start)) }
+	var mu sync.Mutex
+	var history []linearize.Op
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for id := 0; id < 6; id++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(uint64(id), 5))
+			c := newClient(t, nodes[id%3].peer.ClientAddr)
+			for seq := 0; ; seq++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				op := linearize.Op{Client: id, Key: keys[rng.IntN(len(keys))], Call: now()}
+				if rng.IntN(2) == 0 {
+					op.Write, op.Value = true, fmt.Sprintf("c%d-%d", id, seq)
+					if c.do("SET", op.Key, op.Value) == "+OK" {
+						op.Return = now()
+					} else {
+						op.Return = linearize.Unknown
+					}
+				} else {
+					rep := c.do("GET", op.Key)
+					if strings.HasPrefix(rep, "-") {
+						continue // an unknown read constrains nothing
+					}
+					if op.Value, op.Return = rep, now(); rep == "(nil)" {
+						op.Value = linearize.Nil
+					}
+				}
+				mu.Lock()
+				history = append(history, op)
+				mu.Unlock()
+			}
+		}(id)
+	}
+
+	admin := newClient(t, nodes[0].peer.ClientAddr)
+	owner, migrations := shard.InitialOwner(slot, 3), 0
+	for deadline := time.Now().Add(duration); time.Now().Before(deadline); migrations++ {
+		owner = owner%3 + 1
+		if rep := admin.do("CLUSTER", "MIGRATE", strconv.Itoa(slot), strconv.Itoa(int(owner))); !strings.HasPrefix(rep, ":") {
+			t.Fatalf("CLUSTER MIGRATE to %d: %s", owner, rep)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
+
+	writes := 0
+	for _, op := range history {
+		if op.Write && op.Return != linearize.Unknown {
+			writes++
+		}
+	}
+	t.Logf("%d migrations, %d ops (%d acknowledged writes)", migrations, len(history), writes)
+	if writes < 50 {
+		t.Fatalf("too few acknowledged writes (%d)", writes)
+	}
+	if res := linearize.Check(history); !res.OK {
+		t.Fatalf("history for %q is NOT linearizable across migrations", res.Key)
 	}
 }
 

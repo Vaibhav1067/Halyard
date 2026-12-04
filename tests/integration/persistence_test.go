@@ -65,12 +65,16 @@ func TestRestartRecovery(t *testing.T) {
 			{cmd("GET", "a"), "$2\r\n42\r\n"},
 			{cmd("GET", "b"), "$1\r\n2\r\n"},
 			{cmd("EXISTS", "gone"), ":0\r\n"},
-			{cmd("TTL", "ttl"), ":1000\r\n"},
 			{cmd("EXISTS", "short"), ":0\r\n"},
 			{cmd("TTL", "p"), ":-1\r\n"},
 			{cmd("GET", "nx"), "$1\r\nv\r\n"},
 		} {
 			roundtrip(t, c, r, s.req, s.want)
+		}
+		// The restart can take over a second under the race detector, so TTL may have ticked down.
+		c.Write([]byte(cmd("TTL", "ttl")))
+		if line, _ := r.ReadString('\n'); line != ":1000\r\n" && line != ":999\r\n" {
+			t.Fatalf("TTL after restart: %q", line)
 		}
 	}
 }

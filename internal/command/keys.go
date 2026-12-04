@@ -171,6 +171,9 @@ func flushall(c *Ctx) {
 	c.rec = [][]byte{[]byte("FLUSHALL")}
 }
 
+// GlobMatch is globMatch for other packages (Pub/Sub patterns).
+func GlobMatch(p, s string) bool { return globMatch(p, s) }
+
 // globMatch implements Redis glob-style patterns: * ? [abc] [^a] [a-z] and \ escapes.
 func globMatch(p, s string) bool {
 	for len(p) > 0 {

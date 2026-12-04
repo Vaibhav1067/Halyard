@@ -16,6 +16,10 @@ run() { # name host extra-args
       -t set,get,incr,lpush,zadd -n 200000 -c 50 -P "$p" -q --csv \
       | tail -n +2 | sed "s/^/$1,$3,P$p,/"
   done
+  # One client, one request at a time: per-request latency without queueing.
+  docker run --rm --network benchnet redis:7 redis-benchmark -h "$2" -p 6379 \
+    -t set,get -n 50000 -c 1 -q --csv \
+    | tail -n +2 | sed "s/^/$1,$3,C1,/"
 }
 
 echo "server,persistence,pipeline,test,rps,avg_ms,min_ms,p50_ms,p95_ms,p99_ms,max_ms" > "$out"
