@@ -273,13 +273,15 @@ func (g *GroupSM) Restore(b []byte) error {
 	if _, err := persistence.DecodeSnapshot(b[NumSlots*5:], func(e store.Entry) { entries = append(entries, e) }); err != nil {
 		return err
 	}
-	g.mu.Lock()
-	g.moving = moving
-	for s := range g.slots {
-		g.slots[s] = slotState{b[s*5], binary.BigEndian.Uint32(b[s*5+1:])}
-	}
-	g.mu.Unlock()
-	g.store.Replace(entries)
+	// Ownership and data change together: a read must not see one without the other.
+	g.store.ReplaceWith(entries, func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.moving = moving
+		for s := range g.slots {
+			g.slots[s] = slotState{b[s*5], binary.BigEndian.Uint32(b[s*5+1:])}
+		}
+	})
 	return nil
 }
 
