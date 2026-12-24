@@ -69,6 +69,24 @@ read. Until the hand-over ends, the source answers reads and refuses writes with
 **Lesson.** A checker only covers the operations it generates. This one could not find a
 lost delete because it never deleted anything.
 
+## 5. Migration gave up when a leader changed (nightly run)
+
+**Symptom.** Two nightly runs failed with `write not applied: leadership
+changed before it committed; retry`.
+
+**Cause.** The migration coordinator retried timeouts and redirects but not this error,
+the one that is always safe to retry. It stopped halfway and left the slot split between
+two groups. Stalling nodes on purpose reproduces it in 8 seconds.
+
+**Fix.** Retry it. The same test then exposed a second problem: a coordinator on a node
+that had fallen behind planned a migration from an outdated slot table. It now reads the
+route from the metadata leader, and the metadata group refuses any ownership change that
+does not follow from the current one.
+
+While fixing these we also found, by reading the code, that the slot guard checked the
+commands of a `MULTI/EXEC` block one at a time, so a transaction could run in a group that
+held only some of its keys. It now judges the block as a whole.
+
 ## Also caught along the way
 
 - **Mutex convoy on the write path**, found with the profiler: `appendfsync always`
