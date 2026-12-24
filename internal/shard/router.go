@@ -419,6 +419,7 @@ func (r *Router) status() string {
 //	SHARD.IMPORT g key dump           -> replicated in group g
 //	SHARD.DELIFEQ g key dump          -> replicated in group g
 //	SHARD.META slot owner migrating   -> replicated in the metadata group
+//	SHARD.ROUTE slot                  -> [owner, migrating] (metadata leader read)
 
 func (r *Router) internalCmd(w *resp.Writer, name string, args [][]byte) {
 	if r.password == "" {
@@ -432,7 +433,7 @@ func (r *Router) internalCmd(w *resp.Writer, name string, args [][]byte) {
 	}
 	gid64, err := strconv.ParseUint(string(args[1]), 10, 32)
 	gid := uint32(gid64)
-	if name == "shard.meta" {
+	if name == "shard.meta" || name == "shard.route" {
 		gid, err = 0, nil
 	}
 	n := r.node(gid)
@@ -468,6 +469,20 @@ func (r *Router) internalCmd(w *resp.Writer, name string, args [][]byte) {
 		propose([]byte("DELIFEQ"), args[2], args[3])
 	case name == "shard.meta" && len(args) == 4:
 		propose([]byte("METASET"), args[1], args[2], args[3])
+	case name == "shard.route" && len(args) == 2:
+		slot, err := strconv.Atoi(string(args[1]))
+		if err != nil || slot < 0 || slot >= NumSlots {
+			w.Error("ERR bad slot")
+			return
+		}
+		if err := n.ReadBarrier(); err != nil {
+			w.Error(err.Error())
+			return
+		}
+		rt := r.metaSM.Route(slot)
+		w.ArrayHeader(2)
+		w.Bulk([]byte(strconv.Itoa(int(rt.Owner))))
+		w.Bulk([]byte(strconv.Itoa(int(rt.Migrating))))
 	case name == "shard.scan" && len(args) == 4 && gid != 0:
 		read(func(g *Group) {
 			slot, _ := strconv.Atoi(string(args[2]))

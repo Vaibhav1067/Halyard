@@ -34,12 +34,24 @@ import (
 func (r *Router) Migrate(slot int, to uint32) (moved int, err error) {
 	r.migMu.Lock()
 	defer r.migMu.Unlock()
-	from := r.metaSM.Route(slot).Owner
-	if from == to {
-		return 0, nil
-	}
 	c := &internalClient{r: r, password: r.password}
 	defer c.close()
+	// Ask the metadata leader: this node's own copy of the table may lag behind.
+	route, err := c.array("SHARD.ROUTE", strconv.Itoa(slot))
+	if err != nil {
+		return 0, err
+	}
+	if len(route) != 2 {
+		return 0, errors.New("bad SHARD.ROUTE reply")
+	}
+	owner, _ := strconv.ParseUint(route[0], 10, 32)
+	from := uint32(owner)
+	if from == to {
+		if route[1] != "0" {
+			return 0, fmt.Errorf("slot %d is migrating to group %s; finish that first", slot, route[1])
+		}
+		return 0, nil
+	}
 	step := func(args ...string) (string, error) {
 		reply, err := c.do(args...)
 		if err == nil && strings.HasPrefix(reply, "-") {
@@ -196,7 +208,7 @@ func readReply(br *bufio.Reader) (reply, error) {
 // command is idempotent, so errors with an unknown outcome are retried too.
 func (c *internalClient) send(args ...string) (reply, error) {
 	gid := uint32(0)
-	if args[0] != "SHARD.META" {
+	if args[0] != "SHARD.META" && args[0] != "SHARD.ROUTE" {
 		g, _ := strconv.ParseUint(args[1], 10, 32)
 		gid = uint32(g)
 	}
