@@ -522,11 +522,13 @@ func migrationHistory(t *testing.T, churn bool) {
 
 	admin := newClient(t, nodes[0].peer.ClientAddr)
 	owner, migrations := shard.InitialOwner(slot, 3), 0
+	var timeline strings.Builder
 	for deadline := time.Now().Add(duration); time.Now().Before(deadline); migrations++ {
 		owner = owner%3 + 1
 		if rep := admin.do("CLUSTER", "MIGRATE", strconv.Itoa(slot), strconv.Itoa(int(owner))); !strings.HasPrefix(rep, ":") {
 			t.Fatalf("CLUSTER MIGRATE to %d: %s", owner, rep)
 		}
+		fmt.Fprintf(&timeline, " %.0fms->%d", float64(now())/1e6, owner)
 		time.Sleep(100 * time.Millisecond)
 	}
 	close(stop)
@@ -543,7 +545,7 @@ func migrationHistory(t *testing.T, churn bool) {
 		t.Fatalf("too few acknowledged writes (%d)", writes)
 	}
 	if res := linearize.Check(history); !res.OK {
-		t.Fatalf("history for %q is NOT linearizable across migrations", res.Key)
+		t.Fatalf("history for %q is NOT linearizable across migrations:\n%s\nmigrations finished at:%s", res.Key, res.Explain(12), timeline.String())
 	}
 }
 
