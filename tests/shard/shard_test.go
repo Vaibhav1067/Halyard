@@ -361,6 +361,46 @@ func TestLiveMigration(t *testing.T) {
 	}
 }
 
+// ASKING covers exactly one command, even if that command is refused. If the flag
+// outlived it, the importing group would answer for keys it has not received yet.
+func TestAskingCoversOneCommand(t *testing.T) {
+	nodes := startCluster(t, 3, 3)
+	key := "{ask}k"
+	slot := shard.KeySlot([]byte(key))
+	src := shard.InitialOwner(slot, 3)
+	dst := src%3 + 1
+	c := newClient(t, nodes[0].peer.ClientAddr)
+	if got := c.do("SET", key, "v"); got != "+OK" {
+		t.Fatal(got)
+	}
+	for attempt := 0; attempt < 50; attempt++ { // retried if the group's leader moves
+		for _, nd := range nodes {
+			cn, err := c.conn(nd.peer.ClientAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cn.roundtrip("SHARD.SETSLOT", strconv.Itoa(int(dst)), strconv.Itoa(slot), "importing", strconv.Itoa(int(src))) != "+OK" {
+				continue // not the target group's leader
+			}
+			cn.roundtrip("ASKING")
+			if got := cn.roundtrip("GET", key); got != "(nil)" {
+				break
+			}
+			cn.roundtrip("ASKING")
+			if got := cn.roundtrip("MGET", "a", "b"); !strings.HasPrefix(got, "-CROSSSLOT") {
+				t.Fatalf("MGET across slots: %s", got)
+			}
+			// MOVED, or the value if this node also leads the owning group.
+			if got := cn.roundtrip("GET", key); got != "v" && !strings.HasPrefix(got, "-MOVED") {
+				t.Fatalf("GET without ASKING was answered by the importing group: %q", got)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("target group had no stable leader")
+}
+
 // TestLinearizableDuringMigration checks a register history for linearizability
 // while the slot holding its keys is migrated back and forth between groups.
 func TestLinearizableDuringMigration(t *testing.T) {

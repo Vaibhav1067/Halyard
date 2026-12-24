@@ -204,11 +204,18 @@ func (r *Router) Dispatch(w *resp.Writer, cs *command.Session, args [][]byte) er
 		return nil
 	}
 	s := sess(cs)
-	switch name {
-	case "asking":
+	if name == "asking" {
 		s.asking = true
 		w.SimpleString("OK")
 		return nil
+	}
+	if !s.inMulti && name != "multi" { // for a transaction, ASKING lasts until EXEC
+		// One command only, whatever becomes of it. A flag left set by a refused
+		// command would let a later one read keys that have not been imported yet.
+		cs.Asking = s.asking
+		defer func() { s.asking, cs.Asking = false, false }()
+	}
+	switch name {
 	case "cluster":
 		r.clusterCmd(w, args)
 		return nil
@@ -279,8 +286,6 @@ func (r *Router) Dispatch(w *resp.Writer, cs *command.Session, args [][]byte) er
 	if !ok {
 		return nil
 	}
-	cs.Asking = s.asking
-	s.asking = false
 	return g.Disp.Dispatch(w, cs, args)
 }
 
