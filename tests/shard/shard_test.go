@@ -416,8 +416,8 @@ func TestAskingCoversOneCommand(t *testing.T) {
 	t.Fatal("target group had no stable leader")
 }
 
-// TestLinearizableDuringMigration checks a register history for linearizability
-// while the slot holding its keys is migrated back and forth between groups.
+// TestLinearizableDuringMigration checks a register history (SET, GET, DEL) for
+// linearizability while the slot holding its keys is migrated between groups.
 func TestLinearizableDuringMigration(t *testing.T) {
 	duration := 6 * time.Second
 	if testing.Short() {
@@ -451,21 +451,26 @@ func TestLinearizableDuringMigration(t *testing.T) {
 				default:
 				}
 				op := linearize.Op{Client: id, Key: keys[rng.IntN(len(keys))], Call: now()}
-				if rng.IntN(2) == 0 {
+				var rep string
+				switch n := rng.IntN(6); {
+				case n < 2:
 					op.Write, op.Value = true, fmt.Sprintf("c%d-%d", id, seq)
-					if c.do("SET", op.Key, op.Value) == "+OK" {
-						op.Return = now()
-					} else {
-						op.Return = linearize.Unknown
-					}
-				} else {
-					rep := c.do("GET", op.Key)
-					if strings.HasPrefix(rep, "-") {
-						continue // an unknown read constrains nothing
-					}
-					if op.Value, op.Return = rep, now(); rep == "(nil)" {
+					rep = c.do("SET", op.Key, op.Value)
+				case n == 2:
+					op.Write, op.Value = true, linearize.Nil
+					rep = c.do("DEL", op.Key)
+				default:
+					if rep = c.do("GET", op.Key); rep == "(nil)" {
 						op.Value = linearize.Nil
+					} else {
+						op.Value = rep
 					}
+				}
+				op.Return = now()
+				if op.Write && ambiguous(rep) {
+					op.Return = linearize.Unknown
+				} else if strings.HasPrefix(rep, "-") {
+					continue // refused, or an unknown read: constrains nothing
 				}
 				mu.Lock()
 				history = append(history, op)
