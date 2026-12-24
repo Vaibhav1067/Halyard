@@ -61,11 +61,15 @@ func (g *GroupSM) slot(s int) slotState {
 	return g.slots[s]
 }
 
-// guard decides whether this group may execute a command right now. It runs inside
-// the same store transaction as the command (both when applying replicated writes
-// and when serving reads), so the decision and the execution are atomic.
-func (g *GroupSM) guard(tx *store.Tx, args [][]byte, asking bool) string {
-	keys := Keys(args)
+// guard decides whether this group may execute cmds right now. It runs inside the
+// same store transaction as the commands (both when applying replicated writes and
+// when serving reads), so the decision and the execution are atomic. A transaction is
+// judged as a whole: during a migration its keys may be split between two groups.
+func (g *GroupSM) guard(tx *store.Tx, cmds [][][]byte, asking bool) string {
+	var keys [][]byte
+	for _, args := range cmds {
+		keys = append(keys, Keys(args)...)
+	}
 	if len(keys) == 0 {
 		return ""
 	}

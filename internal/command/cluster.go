@@ -27,9 +27,10 @@ type Replicator interface {
 // SetReplicator switches the dispatcher to cluster mode. Call before serving.
 func (d *Dispatcher) SetReplicator(r Replicator) { d.repl = r }
 
-// Guard decides, inside the transaction that would execute a command, whether this
-// replica group may execute it; it returns an error reply (e.g. "MOVED ...") or "".
-type Guard func(tx *store.Tx, args [][]byte, asking bool) string
+// Guard decides, inside the transaction that would execute cmds (one command, or all
+// of a MULTI/EXEC block), whether this replica group may execute them; it returns an
+// error reply (e.g. "MOVED ...") or "".
+type Guard func(tx *store.Tx, cmds [][][]byte, asking bool) string
 
 // SetGuard installs a guard (sharded mode). Call before serving.
 func (d *Dispatcher) SetGuard(g Guard) { d.guard = g }
@@ -74,7 +75,7 @@ func (d *Dispatcher) dispatchCluster(w *resp.Writer, h handler, name string, arg
 		}
 		d.store.View(func(tx *store.Tx) {
 			if d.guard != nil {
-				if e := d.guard(tx, args, asking); e != "" {
+				if e := d.guard(tx, [][][]byte{args}, asking); e != "" {
 					w.Error(e)
 					return
 				}
@@ -122,11 +123,9 @@ func (d *Dispatcher) ApplyCommand(now int64, args [][]byte) []byte {
 	}
 	d.store.UpdateAt(now, func(tx *store.Tx) {
 		if d.guard != nil {
-			for _, r := range recs {
-				if e := d.guard(tx, r, asking); e != "" {
-					w.Error(e) // the whole transaction is refused
-					return
-				}
+			if e := d.guard(tx, recs, asking); e != "" {
+				w.Error(e) // the whole transaction is refused
+				return
 			}
 		}
 		if txn {

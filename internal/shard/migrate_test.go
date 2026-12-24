@@ -1,0 +1,69 @@
+package shard
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/tzar-beep/Halyard/internal/command"
+	"github.com/tzar-beep/Halyard/internal/store"
+)
+
+// These tests drive two groups' state machines through a migration step by step.
+
+func newSM(t *testing.T, id uint32) *GroupSM {
+	st := store.NewReplicatedStore()
+	t.Cleanup(st.Close)
+	sm := NewGroupSM(id, 2, st, command.NewDispatcher(st, ""))
+	sm.addrOf = func(g uint32) string { return "group" + string(rune('0'+g)) }
+	sm.metaOf = func(int) Route { return Route{Owner: 1, Migrating: 2} }
+	return sm
+}
+
+func apply(sm *GroupSM, line string, extra ...string) string {
+	var args [][]byte
+	for _, a := range append(strings.Fields(line), extra...) {
+		args = append(args, []byte(a))
+	}
+	return strings.TrimSuffix(string(sm.ApplyCommand(1000, args)), "\r\n")
+}
+
+func expect(t *testing.T, sm *GroupSM, want, line string, extra ...string) {
+	t.Helper()
+	if got := apply(sm, line, extra...); !strings.HasPrefix(got, want) {
+		t.Fatalf("group %d: %s = %q, want %q", sm.id, line, got, want)
+	}
+}
+
+// Slot 5061 ("bar") belongs to group 1 of 2.
+func startMigration(t *testing.T) (src, dst *GroupSM) {
+	src, dst = newSM(t, 1), newSM(t, 2)
+	expect(t, src, "+OK", "SET {bar}k v1")
+	expect(t, dst, "+OK", "SETSLOT 5061 importing 1")
+	expect(t, src, "+OK", "SETSLOT 5061 migrating 2")
+	return
+}
+
+func TestTransactionSplitByMigration(t *testing.T) {
+	src, _ := startMigration(t)
+	cmds := func(lines ...string) (out [][][]byte) {
+		for _, l := range lines {
+			var args [][]byte
+			for _, a := range strings.Fields(l) {
+				args = append(args, []byte(a))
+			}
+			out = append(out, args)
+		}
+		return
+	}
+	check := func(want string, lines ...string) {
+		t.Helper()
+		src.store.View(func(tx *store.Tx) {
+			if got := src.guard(tx, cmds(lines...), false); !strings.HasPrefix(got, want) || (want == "" && got != "") {
+				t.Fatalf("%q: got %q want %q", lines, got, want)
+			}
+		})
+	}
+	check("", "APPEND {bar}k x")
+	check("TRYAGAIN", "APPEND {bar}k x", "SET {bar}new y") // one key here, one there
+	check("ASK", "SET {bar}new y", "SET {bar}new2 y")
+}
