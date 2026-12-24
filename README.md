@@ -66,7 +66,7 @@ GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o web/raft.wasm ./cmd/p
 |---|---|
 | Raft simulator: message loss, duplication and reordering, partitions, crashes (including in the middle of a disk write), compaction, leadership transfer | 2,000 seeds × 3- and 5-node clusters; election safety, state-machine safety and linearizable reads checked after every step |
 | Jepsen-style test on a real TCP cluster with partitions, leader kills and restarts | ~15k operations per 90 s, **linearizable**. With ReadIndex deliberately disabled, the same harness catches the stale reads. |
-| Linearizability during live slot migration | a slot migrated between groups every ~100 ms under 6 concurrent clients: 93 migrations, ~16k acknowledged writes in 30 s, **linearizable** |
+| Linearizability during live slot migration | 6 clients send `SET`, `GET` and `DEL` while their slot moves between groups, leaders change and nodes stall: 454 migrations and ~32k acknowledged writes over three 60 s runs, **linearizable**. This test found [three bugs](docs/bugs.md#4-a-deleted-key-came-back-during-a-slot-migration-linearizability-checker). |
 | Leader failover | ~400 ms with test timeouts, ~1.3 s with production timeouts; **0 lost** acknowledged writes out of 823 written during a leader kill |
 | Differential test against Redis 7 | 400,000 random commands with byte-identical replies (it also found a [bug in Redis itself](docs/bugs.md#3-a-bug-in-redis-lset-truncates-its-index-to-32-bits)) |
 | Throughput vs. Redis 7 (`redis-benchmark`, P16) | SET 83–95%, GET 89%, LPUSH ~100%; see [docs/benchmarks.md](docs/benchmarks.md) |
