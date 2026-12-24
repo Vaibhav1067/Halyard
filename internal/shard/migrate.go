@@ -192,7 +192,8 @@ func readReply(br *bufio.Reader) (reply, error) {
 }
 
 // send executes a command on the leader of the group it names, starting from the
-// locally known leader and following MOVED/CLUSTERDOWN with retries.
+// locally known leader and following MOVED/CLUSTERDOWN with retries. Every internal
+// command is idempotent, so errors with an unknown outcome are retried too.
 func (c *internalClient) send(args ...string) (reply, error) {
 	gid := uint32(0)
 	if args[0] != "SHARD.META" {
@@ -220,7 +221,8 @@ func (c *internalClient) send(args ...string) (reply, error) {
 		}
 		last = rep
 		if strings.HasPrefix(rep.s, "-MOVED") || strings.HasPrefix(rep.s, "-CLUSTERDOWN") ||
-			strings.HasPrefix(rep.s, "-TRYAGAIN") || strings.HasPrefix(rep.s, "-ERR timeout") {
+			strings.HasPrefix(rep.s, "-TRYAGAIN") || strings.HasPrefix(rep.s, "-ERR timeout") ||
+			strings.HasPrefix(rep.s, "-ERR write not applied") || strings.HasPrefix(rep.s, "-ERR node is shutting down") {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
