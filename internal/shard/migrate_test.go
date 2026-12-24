@@ -59,10 +59,17 @@ func TestKeyFrozenDuringHandOver(t *testing.T) {
 	expect(t, src, "-TRYAGAIN", "DEL {bar}k") // the target already holds a copy
 	expect(t, src, "-TRYAGAIN", "SET {bar}k v2")
 
-	expect(t, src, ":1", "DELIFEQ {bar}k", dump)
-	expect(t, src, "-ASK 5061 group2", "DEL {bar}k")
+	// The freeze is replicated state: it must survive a snapshot.
+	src2 := newSM(t, 1)
+	if err := src2.Restore(src.Snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, src2, "-TRYAGAIN", "DEL {bar}k")
+
+	expect(t, src2, ":1", "DELIFEQ {bar}k", dump)
+	expect(t, src2, "-ASK 5061 group2", "DEL {bar}k")
 	expect(t, dst, ":1", "ASKING DEL {bar}k")
-	if len(src.moving) != 0 {
+	if len(src2.moving) != 0 || src2.Snapshot()[0] == movingTag {
 		t.Fatal("key still frozen after the hand-over")
 	}
 }

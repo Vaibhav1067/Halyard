@@ -217,10 +217,21 @@ func (g *GroupSM) ApplyCommand(now int64, args [][]byte) []byte {
 	return g.disp.ApplyCommand(now, args)
 }
 
-// Snapshot: [NumSlots × (state u8, peer u32)][store snapshot]
+// movingTag starts a snapshot taken while keys are being handed over. Without it the
+// first byte is a slot state, which is never this large.
+const movingTag = 0xFF
+
+// Snapshot: optional [movingTag][count uvarint](key length uvarint, key)...,
+// then [NumSlots × (state u8, peer u32)][store snapshot]
 func (g *GroupSM) Snapshot() []byte {
 	g.mu.RLock()
 	b := make([]byte, 0, NumSlots*5)
+	if len(g.moving) > 0 {
+		b = binary.AppendUvarint(append(b, movingTag), uint64(len(g.moving)))
+		for k := range g.moving {
+			b = append(binary.AppendUvarint(b, uint64(len(k))), k...)
+		}
+	}
 	for _, s := range g.slots {
 		b = append(b, s.state)
 		b = binary.BigEndian.AppendUint32(b, s.peer)
@@ -230,14 +241,31 @@ func (g *GroupSM) Snapshot() []byte {
 }
 
 func (g *GroupSM) Restore(b []byte) error {
+	errBad := errors.New("shard: bad group snapshot")
+	moving := map[string]bool{}
+	if len(b) > 0 && b[0] == movingTag {
+		n, w := binary.Uvarint(b[1:])
+		if w <= 0 {
+			return errBad
+		}
+		for b = b[1+w:]; n > 0; n-- {
+			l, w := binary.Uvarint(b)
+			if w <= 0 || l > uint64(len(b)-w) {
+				return errBad
+			}
+			moving[string(b[w:w+int(l)])] = true
+			b = b[w+int(l):]
+		}
+	}
 	if len(b) < NumSlots*5 {
-		return errors.New("shard: bad group snapshot")
+		return errBad
 	}
 	var entries []store.Entry
 	if _, err := persistence.DecodeSnapshot(b[NumSlots*5:], func(e store.Entry) { entries = append(entries, e) }); err != nil {
 		return err
 	}
 	g.mu.Lock()
+	g.moving = moving
 	for s := range g.slots {
 		g.slots[s] = slotState{b[s*5], binary.BigEndian.Uint32(b[s*5+1:])}
 	}
