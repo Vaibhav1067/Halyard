@@ -5,3 +5,11 @@ window.CLUSTER_NODES = window.CLUSTER_NODES || [
   "http://localhost:8082",
   "http://localhost:8083",
 ];
+
+// A public copy of the site without a public cluster behind it: visitors have no
+// cluster on their own localhost, so hide the links and send them to the playground.
+if (!["localhost", "127.0.0.1", ""].includes(location.hostname) &&
+    window.CLUSTER_NODES.every((u) => new URL(u).hostname === "localhost")) {
+  document.documentElement.classList.add("no-cluster");
+  if (/\/cluster(\.html)?$/.test(location.pathname)) location.replace("/#playground");
+}
