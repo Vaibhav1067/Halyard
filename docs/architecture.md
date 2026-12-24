@@ -112,7 +112,12 @@
   3. Once A has no keys left in `s`, ownership flips.
 
   A key always lives in exactly one group, and new keys go straight to B through `ASK`,
-  so no write can be lost or applied twice. A test checks this with concurrent `INCR`s
-  during migration.
+  so no write can be lost or applied twice. Tests check this with concurrent `INCR`s, and
+  with a linearizability checker over `SET`, `GET` and `DEL` while leaders change.
+
+  Known limit: `ASK` carries no version. A client that stalls between receiving `ASK` and
+  acting on it, for long enough that the slot moves all the way around and is being
+  imported by the same group again, can read or write that group too early. Redis Cluster
+  has the same gap.
 - **Leader balancing.** Group g prefers the node at position g mod N, and leadership
   transfer moves it there, so each node leads about one group.
