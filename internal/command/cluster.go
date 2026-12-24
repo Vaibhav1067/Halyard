@@ -50,6 +50,11 @@ func Validate(args [][]byte) string {
 	return ""
 }
 
+// IsWrite reports whether the command can change the keyspace.
+func IsWrite(name []byte) bool {
+	return table[strings.ToLower(string(name))].kind == write
+}
+
 // ExecQueued replicates a transaction (sharded mode routes MULTI/EXEC itself).
 func (d *Dispatcher) ExecQueued(w *resp.Writer, queued [][][]byte, asking bool) {
 	if len(queued) == 0 {

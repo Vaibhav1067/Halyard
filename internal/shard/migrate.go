@@ -21,16 +21,19 @@ import (
 //  3. source: SETSLOT s migrating -> keeps serving keys it still has; requests
 //     for missing keys get "ASK s target"
 //  4. repeat until the source has no keys in s:
-//     dump k on source, IMPORTKEY on target, DELIFEQ on source
-//     (delete only if unchanged since the dump; otherwise retry the key)
+//     MOVEKEY on source (freeze k, return its value), IMPORTKEY on target,
+//     DELIFEQ on source (delete k and unfreeze it)
 //  5. target owned, meta owner=target, source none
 //
-// Why no write is lost or duplicated: a key lives in the source until DELIFEQ
-// removes the exact version the target already holds. While the key exists in the
-// source, all writes go there (clients only get ASK for missing keys), and the
-// source's guard runs inside the same transaction as the write, so a write can
-// never land in the source after the key has moved. New keys go straight to the
-// target. Once the source is empty, ownership flips in the metadata group.
+// Why no write is lost, duplicated or undone: a key lives in the source until DELIFEQ
+// removes the version the target already holds, and between MOVEKEY and DELIFEQ that
+// version cannot change: the source answers reads but refuses writes with TRYAGAIN.
+// (Without the freeze, a DEL in that window would leave the old copy in the target
+// and the key would come back.) The guard runs inside the same transaction as the
+// write, so a write can never land in the source after the key has moved. New keys go
+// straight to the target. Once the source is empty, ownership flips in the metadata
+// group. If the coordinator dies in step 4, at most one key stays frozen until
+// CLUSTER MIGRATE is run again.
 func (r *Router) Migrate(slot int, to uint32) (moved int, err error) {
 	r.migMu.Lock()
 	defer r.migMu.Unlock()
@@ -78,7 +81,7 @@ func (r *Router) Migrate(slot int, to uint32) (moved int, err error) {
 			break
 		}
 		for _, k := range keys {
-			dump, err := c.bulk("SHARD.DUMP", f, k)
+			dump, err := c.bulk("SHARD.MOVE", f, k)
 			if err != nil {
 				return moved, err
 			}
@@ -94,7 +97,7 @@ func (r *Router) Migrate(slot int, to uint32) (moved int, err error) {
 			}
 			if reply == ":1" {
 				moved++
-			} // else: modified concurrently; the next SCAN picks it up again
+			} // else: it expired, or this was a retry of a DELIFEQ that had worked
 		}
 	}
 	for _, cmd := range [][]string{

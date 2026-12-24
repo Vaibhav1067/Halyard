@@ -415,7 +415,7 @@ func (r *Router) status() string {
 //
 //	SHARD.SETSLOT g slot state peer   -> replicated in group g
 //	SHARD.SCAN g slot count           -> keys of slot (leader read)
-//	SHARD.DUMP g key                  -> canonical value or nil (leader read)
+//	SHARD.MOVE g key                  -> freeze key, return its value or nil; replicated in group g
 //	SHARD.IMPORT g key dump           -> replicated in group g
 //	SHARD.DELIFEQ g key dump          -> replicated in group g
 //	SHARD.META slot owner migrating   -> replicated in the metadata group
@@ -463,6 +463,8 @@ func (r *Router) internalCmd(w *resp.Writer, name string, args [][]byte) {
 	switch {
 	case name == "shard.setslot" && len(args) == 5:
 		propose(append([][]byte{[]byte("SETSLOT")}, args[2:]...)...)
+	case name == "shard.move" && len(args) == 3 && gid != 0:
+		propose([]byte("MOVEKEY"), args[2])
 	case name == "shard.import" && len(args) == 4:
 		propose([]byte("IMPORTKEY"), args[2], args[3])
 	case name == "shard.delifeq" && len(args) == 4:
@@ -491,14 +493,6 @@ func (r *Router) internalCmd(w *resp.Writer, name string, args [][]byte) {
 			w.ArrayHeader(len(keys))
 			for _, k := range keys {
 				w.Bulk([]byte(k))
-			}
-		})
-	case name == "shard.dump" && len(args) == 3 && gid != 0:
-		read(func(g *Group) {
-			if d := g.SM.Dump(string(args[2])); d != nil {
-				w.Bulk(d)
-			} else {
-				w.NullBulk()
 			}
 		})
 	default:

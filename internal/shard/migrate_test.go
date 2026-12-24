@@ -43,6 +43,30 @@ func startMigration(t *testing.T) (src, dst *GroupSM) {
 	return
 }
 
+func dumpOf(t *testing.T, reply string) string {
+	t.Helper()
+	_, dump, ok := strings.Cut(reply, "\r\n")
+	if !ok {
+		t.Fatalf("not a dump: %q", reply)
+	}
+	return dump
+}
+
+func TestKeyFrozenDuringHandOver(t *testing.T) {
+	src, dst := startMigration(t)
+	dump := dumpOf(t, apply(src, "MOVEKEY {bar}k"))
+	expect(t, dst, "+OK", "IMPORTKEY {bar}k", dump)
+	expect(t, src, "-TRYAGAIN", "DEL {bar}k") // the target already holds a copy
+	expect(t, src, "-TRYAGAIN", "SET {bar}k v2")
+
+	expect(t, src, ":1", "DELIFEQ {bar}k", dump)
+	expect(t, src, "-ASK 5061 group2", "DEL {bar}k")
+	expect(t, dst, ":1", "ASKING DEL {bar}k")
+	if len(src.moving) != 0 {
+		t.Fatal("key still frozen after the hand-over")
+	}
+}
+
 func TestTransactionSplitByMigration(t *testing.T) {
 	src, _ := startMigration(t)
 	cmds := func(lines ...string) (out [][][]byte) {
@@ -66,6 +90,9 @@ func TestTransactionSplitByMigration(t *testing.T) {
 	check("", "APPEND {bar}k x")
 	check("TRYAGAIN", "APPEND {bar}k x", "SET {bar}new y") // one key here, one there
 	check("ASK", "SET {bar}new y", "SET {bar}new2 y")
+	apply(src, "MOVEKEY {bar}k")
+	check("", "GET {bar}k")
+	check("TRYAGAIN", "GET {bar}k", "APPEND {bar}k x")
 }
 
 func TestMetaRejectsConflictingMigrations(t *testing.T) {

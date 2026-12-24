@@ -42,10 +42,13 @@ type GroupSM struct {
 
 	mu    sync.RWMutex
 	slots [NumSlots]slotState
+	// moving holds the keys being handed to another group right now: readable here,
+	// but frozen, so the copy sent to the target cannot go stale. Replicated state.
+	moving map[string]bool
 }
 
 func NewGroupSM(id uint32, groups int, st *store.Store, d *command.Dispatcher) *GroupSM {
-	g := &GroupSM{id: id, store: st, disp: d}
+	g := &GroupSM{id: id, store: st, disp: d, moving: map[string]bool{}}
 	for s := range g.slots {
 		if InitialOwner(s, groups) == id {
 			g.slots[s].state = slotOwned
@@ -67,8 +70,10 @@ func (g *GroupSM) slot(s int) slotState {
 // judged as a whole: during a migration its keys may be split between two groups.
 func (g *GroupSM) guard(tx *store.Tx, cmds [][][]byte, asking bool) string {
 	var keys [][]byte
+	writes := false
 	for _, args := range cmds {
 		keys = append(keys, Keys(args)...)
+		writes = writes || command.IsWrite(args[0])
 	}
 	if len(keys) == 0 {
 		return ""
@@ -88,7 +93,14 @@ func (g *GroupSM) guard(tx *store.Tx, cmds [][][]byte, asking bool) string {
 	case slotMigrating:
 		present := 0
 		for _, k := range keys {
-			if tx.Exists(string(k)) {
+			// A moving key counts as present even if it has just expired: the
+			// target must not accept writes to it before the hand-over is done.
+			if g.isMoving(string(k)) {
+				if writes {
+					return "TRYAGAIN Key is being migrated"
+				}
+				present++
+			} else if tx.Exists(string(k)) {
 				present++
 			}
 		}
@@ -103,6 +115,12 @@ func (g *GroupSM) guard(tx *store.Tx, cmds [][][]byte, asking bool) string {
 		}
 	}
 	return redirect("MOVED", slot, g.addrOf(g.metaOf(slot).Owner))
+}
+
+func (g *GroupSM) isMoving(key string) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.moving[key]
 }
 
 // redirect builds a MOVED/ASK reply, or CLUSTERDOWN while the target group has no
@@ -129,8 +147,36 @@ func (g *GroupSM) ApplyCommand(now int64, args [][]byte) []byte {
 		}
 		g.mu.Lock()
 		g.slots[slot] = slotState{st, uint32(peer)}
+		if st != slotMigrating {
+			for k := range g.moving {
+				if KeySlot([]byte(k)) == slot {
+					delete(g.moving, k)
+				}
+			}
+		}
 		g.mu.Unlock()
 		return []byte("+OK\r\n")
+	case "MOVEKEY": // MOVEKEY key: freeze a key of a migrating slot and return its dump
+		if len(args) != 2 {
+			return []byte("-ERR bad MOVEKEY\r\n")
+		}
+		if g.slot(KeySlot(args[1])).state != slotMigrating {
+			return []byte("-ERR slot is not migrating\r\n")
+		}
+		reply := []byte("$-1\r\n")
+		g.store.UpdateAt(now, func(tx *store.Tx) {
+			key := string(args[1])
+			o := tx.Get(key)
+			if o == nil {
+				return
+			}
+			g.mu.Lock()
+			g.moving[key] = true
+			g.mu.Unlock()
+			dump := EncodeDump(o, tx.ExpireAt(key))
+			reply = fmt.Appendf(nil, "$%d\r\n%s\r\n", len(dump), dump)
+		})
+		return reply
 	case "IMPORTKEY": // IMPORTKEY key dump: install a migrated key
 		if len(args) != 3 {
 			return []byte("-ERR bad IMPORTKEY\r\n")
@@ -149,7 +195,7 @@ func (g *GroupSM) ApplyCommand(now int64, args [][]byte) []byte {
 			}
 		})
 		return []byte("+OK\r\n")
-	case "DELIFEQ": // DELIFEQ key dump: delete only if unchanged since dumped
+	case "DELIFEQ": // DELIFEQ key dump: end the hand-over; delete the key if it matches
 		if len(args) != 3 {
 			return []byte("-ERR bad DELIFEQ\r\n")
 		}
@@ -159,6 +205,9 @@ func (g *GroupSM) ApplyCommand(now int64, args [][]byte) []byte {
 			if o := tx.Get(key); o != nil && bytes.Equal(EncodeDump(o, tx.ExpireAt(key)), args[2]) {
 				deleted = tx.Delete(key)
 			}
+			g.mu.Lock()
+			delete(g.moving, key)
+			g.mu.Unlock()
 		})
 		if deleted {
 			return []byte(":1\r\n")
@@ -208,17 +257,6 @@ func (g *GroupSM) KeysInSlot(slot, n int) []string {
 				out = append(out, k)
 			}
 		})
-	})
-	return out
-}
-
-// Dump returns the canonical encoding of a key, or nil if it does not exist.
-func (g *GroupSM) Dump(key string) []byte {
-	var out []byte
-	g.store.View(func(tx *store.Tx) {
-		if o := tx.Get(key); o != nil {
-			out = EncodeDump(o, tx.ExpireAt(key))
-		}
 	})
 	return out
 }
