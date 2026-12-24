@@ -101,6 +101,9 @@ type client struct {
 	seed  string
 	slots map[int]string
 	conns map[string]*conn
+	// once returns writes of unknown outcome to the caller instead of retrying them.
+	// Histories need it: a retry can apply the same write twice, which no register allows.
+	once bool
 }
 
 type conn struct {
@@ -176,6 +179,12 @@ func read(br *bufio.Reader) string {
 	return line
 }
 
+// ambiguous reports whether a command with this reply may or may not have executed.
+// Every other error is a refusal: the command had no effect.
+func ambiguous(rep string) bool {
+	return rep == "-CONNERR" || strings.HasPrefix(rep, "-ERR timeout")
+}
+
 func (c *client) do(args ...string) string {
 	bargs := make([][]byte, len(args))
 	for i, a := range args {
@@ -208,6 +217,11 @@ func (c *client) do(args ...string) string {
 			asking = false
 		}
 		rep = cn.roundtrip(args...)
+		if c.once && ambiguous(rep) {
+			cn.c.Close()
+			delete(c.conns, addr)
+			return rep
+		}
 		switch {
 		case rep == "-CONNERR":
 			cn.c.Close()
@@ -429,6 +443,7 @@ func TestLinearizableDuringMigration(t *testing.T) {
 			defer wg.Done()
 			rng := rand.New(rand.NewPCG(uint64(id), 5))
 			c := newClient(t, nodes[id%3].peer.ClientAddr)
+			c.once = true
 			for seq := 0; ; seq++ {
 				select {
 				case <-stop:
