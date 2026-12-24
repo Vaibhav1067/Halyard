@@ -3,6 +3,7 @@ package linearize
 import (
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,14 @@ func TestKnownHistories(t *testing.T) {
 		if got := Check(c.ops).OK; got != c.ok {
 			t.Errorf("%s: got %v want %v", c.name, got, c.ok)
 		}
+	}
+}
+
+func TestExplainNamesTheImpossibleRead(t *testing.T) {
+	res := Check([]Op{w(1, "a", 0, 1), r(2, "a", 2, 3), w(1, "b", 4, 5), r(2, "a", 6, 7), r(3, "b", 8, 9)})
+	lines := strings.Split(strings.TrimSpace(res.Explain(2)), "\n")
+	if last := lines[len(lines)-1]; res.OK || len(lines) != 3 || !strings.Contains(last, `client 2 read  "a"   <- impossible`) {
+		t.Fatalf("OK=%v, explanation:\n%s", res.OK, res.Explain(2))
 	}
 }
 

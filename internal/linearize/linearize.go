@@ -15,6 +15,7 @@
 package linearize
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -88,6 +89,41 @@ func Check(ops []Op) Result {
 		}
 	}
 	return Result{OK: true}
+}
+
+// Explain finds the operation whose return first made the history impossible, and
+// describes it with the n operations on that key that returned before it.
+func (r Result) Explain(n int) string {
+	ops := append([]Op(nil), r.Ops...)
+	sort.Slice(ops, func(i, j int) bool { return ops[i].Return < ops[j].Return })
+	// Every prefix of a linearizable history is linearizable, so binary search works.
+	bad := sort.Search(len(ops), func(i int) bool {
+		t := ops[i].Return
+		var prefix []Op
+		for _, op := range ops {
+			if op.Return > t {
+				if !op.Write || op.Call > t {
+					continue
+				}
+				op.Return = Unknown // still running at time t
+			}
+			prefix = append(prefix, op)
+		}
+		return !Check(prefix).OK
+	})
+	var b strings.Builder
+	for i := max(0, bad-n); i <= bad && i < len(ops); i++ {
+		kind, mark := "read ", ""
+		if ops[i].Write {
+			kind = "write"
+		}
+		if i == bad {
+			mark = "   <- impossible"
+		}
+		fmt.Fprintf(&b, "%12.3fms - %.3fms  client %d %s %q%s\n",
+			float64(ops[i].Call)/1e6, float64(ops[i].Return)/1e6, ops[i].Client, kind, ops[i].Value, mark)
+	}
+	return b.String()
 }
 
 type entry struct {
