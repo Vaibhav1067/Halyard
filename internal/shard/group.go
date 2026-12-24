@@ -181,12 +181,21 @@ func (g *GroupSM) ApplyCommand(now int64, args [][]byte) []byte {
 		if len(args) != 3 {
 			return []byte("-ERR bad IMPORTKEY\r\n")
 		}
+		if g.slot(KeySlot(args[1])).state != slotImporting {
+			return []byte("-ERR slot is not importing\r\n")
+		}
 		obj, exp, err := DecodeDump(args[2])
 		if err != nil {
 			return []byte("-ERR " + err.Error() + "\r\n")
 		}
 		g.store.UpdateAt(now, func(tx *store.Tx) {
 			key := string(args[1])
+			// The source's copy is frozen, so a key already here is either that same
+			// copy (a retry) or newer (a second coordinator finished the hand-over
+			// and a client wrote to it since). Never overwrite it.
+			if tx.Exists(key) {
+				return
+			}
 			tx.Put(key, obj)
 			if exp != 0 {
 				tx.SetExpireAt(key, exp)

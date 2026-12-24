@@ -74,6 +74,18 @@ func TestKeyFrozenDuringHandOver(t *testing.T) {
 	}
 }
 
+func TestLateImportKeepsNewerWrite(t *testing.T) {
+	src, dst := startMigration(t)
+	dump := dumpOf(t, apply(src, "MOVEKEY {bar}k"))
+	expect(t, dst, "+OK", "IMPORTKEY {bar}k", dump)
+	expect(t, src, ":1", "DELIFEQ {bar}k", dump)
+	expect(t, dst, "+OK", "ASKING SET {bar}k v2")
+	expect(t, dst, "+OK", "IMPORTKEY {bar}k", dump) // a second coordinator, or a retry
+	expect(t, dst, "$2\r\nv2", "ASKING GET {bar}k")
+	expect(t, dst, "+OK", "SETSLOT 5061 owned 0")
+	expect(t, dst, "-ERR slot is not importing", "IMPORTKEY {bar}k", dump)
+}
+
 func TestTransactionSplitByMigration(t *testing.T) {
 	src, _ := startMigration(t)
 	cmds := func(lines ...string) (out [][][]byte) {
