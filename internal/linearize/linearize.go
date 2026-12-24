@@ -23,7 +23,7 @@ import (
 const Unknown = math.MaxInt64
 
 // Op is one client operation. Value is what was written, or what a read returned
-// (Nil for a missing key).
+// (Nil for a missing key; a write of Nil is a delete).
 type Op struct {
 	Client       int
 	Key          string
@@ -44,7 +44,7 @@ type Result struct {
 
 // Check verifies every key's history.
 func Check(ops []Op) Result {
-	// Written values are unique per key, which permits two sound reductions for
+	// Written values other than Nil are unique per key, which permits two sound reductions for
 	// writes of unknown outcome (otherwise they stay "pending" forever and the
 	// search space explodes):
 	//   - never read: drop it. If a linearization exists with it, deleting it
@@ -64,6 +64,10 @@ func Check(ops []Op) Result {
 		if op.Return == Unknown {
 			if !op.Write {
 				continue // an unfinished read constrains nothing
+			}
+			if op.Value == Nil { // a delete: Nil is not unique, so neither reduction holds
+				byKey[op.Key] = append(byKey[op.Key], op)
+				continue
 			}
 			t, seen := firstSeen[[2]string{op.Key, op.Value}]
 			if !seen {

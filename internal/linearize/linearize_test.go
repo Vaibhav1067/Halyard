@@ -27,6 +27,8 @@ func TestKnownHistories(t *testing.T) {
 		{"read of never-written value", []Op{w(1, "a", 0, 1), r(2, "x", 2, 3)}, false},
 		{"unknown write may apply", []Op{w(1, "a", 0, Unknown), r(2, "a", 5, 6)}, true},
 		{"unknown write may not apply", []Op{w(1, "a", 0, Unknown), r(2, Nil, 5, 6)}, true},
+		{"unknown delete may apply after an earlier nil read", []Op{r(2, Nil, 0, 1), w(1, "a", 2, 3), w(1, Nil, 4, Unknown), r(2, "a", 5, 6), r(2, Nil, 7, 8)}, true},
+		{"deleted value cannot return", []Op{w(1, "a", 0, 1), w(1, Nil, 2, 3), r(2, "a", 4, 5)}, false},
 		{"unknown write applied then observed, cannot vanish", []Op{w(1, "a", 0, Unknown), r(2, "a", 5, 6), r(2, Nil, 7, 8)}, false},
 	}
 	for _, c := range cases {
