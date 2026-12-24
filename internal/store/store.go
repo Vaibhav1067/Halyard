@@ -161,9 +161,14 @@ func (s *Store) UpdateAt(now int64, fn func(*Tx)) {
 }
 
 // Replace discards everything and loads entries (snapshot installation).
-func (s *Store) Replace(entries []Entry) {
+func (s *Store) Replace(entries []Entry) { s.ReplaceWith(entries, func() {}) }
+
+// ReplaceWith also runs fn before any reader can see the new contents, for state that
+// must change together with them.
+func (s *Store) ReplaceWith(entries []Entry, fn func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	fn()
 	for k := range s.watchers {
 		s.touch(k)
 	}
