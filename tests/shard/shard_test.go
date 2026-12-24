@@ -227,7 +227,8 @@ func (c *client) do(args ...string) string {
 		case strings.HasPrefix(rep, "-ASK "):
 			addr, asking = strings.Fields(rep)[2], true
 			continue
-		case strings.HasPrefix(rep, "-TRYAGAIN"), strings.HasPrefix(rep, "-CLUSTERDOWN"), strings.HasPrefix(rep, "-ERR timeout"):
+		case strings.HasPrefix(rep, "-TRYAGAIN"), strings.HasPrefix(rep, "-CLUSTERDOWN"), strings.HasPrefix(rep, "-ERR timeout"),
+			strings.HasPrefix(rep, "-ERR write not applied"):
 		default:
 			return rep
 		}
