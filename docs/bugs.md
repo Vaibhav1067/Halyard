@@ -49,6 +49,26 @@ element**. That is a silent wrong write. Our behavior matches Redis's documentat
 differential generator, with a comment explaining why. It's a good example of
 differential testing finding a defect in the reference implementation.
 
+## 4. A deleted key came back during a slot migration (linearizability checker)
+
+**Symptom.** `TestLinearizableDuringMigration` had not found a violation, but its clients
+only sent `SET` and `GET`. With `DEL` added, all four 20-second runs failed.
+
+**Cause.** The migration copied a key in three steps: dump it from the source, import it
+into the target, then delete it from the source *if it had not changed since the dump*.
+That last check protects against a concurrent `SET`: the source still has the key, so the
+next pass copies it again. It does not protect against a concurrent `DEL`. The source no
+longer has the key, so no later pass visits it, and the copy already in the target is
+served as if it were current. If a client re-created the key in the target before the
+import arrived, the import overwrote that acknowledged write.
+
+**Fix.** `MOVEKEY` freezes the key in the source through the Raft log before its value is
+read. Until the hand-over ends, the source answers reads and refuses writes with
+`TRYAGAIN`. An import never overwrites a key that already exists.
+
+**Lesson.** A checker only covers the operations it generates. This one could not find a
+lost delete because it never deleted anything.
+
 ## Also caught along the way
 
 - **Mutex convoy on the write path**, found with the profiler: `appendfsync always`
