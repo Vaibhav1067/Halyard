@@ -87,6 +87,24 @@ While fixing these we also found, by reading the code, that the slot guard check
 commands of a `MULTI/EXEC` block one at a time, so a transaction could run in a group that
 held only some of its keys. It now judges the block as a whole.
 
+## 6. `ASKING` outlived its command (linearizability checker, with leader changes)
+
+**Symptom.** With leaders changing during migrations, about one 60-second run in four
+failed: a read returned nil for a key that had been written and not deleted.
+
+**Cause.** `ASKING` tells a node to serve the next command from a slot it is still
+importing. It must cover one command. The router cleared the flag only after routing
+succeeded, so when that command was refused (the group's leader had just moved) the flag
+stayed on the connection. A later plain `GET` was then answered by the importing group,
+which had not received the key yet.
+
+**Fix.** Clear the flag after one command, whatever its outcome. A deterministic test
+covers it.
+
+**Lesson.** The first theory was a redirect delayed by a stalled node. It was plausible and
+wrong. Printing the operation that broke the history showed a read that took 31 ms, far too
+short for that, and pointed at the connection instead.
+
 ## Also caught along the way
 
 - **Mutex convoy on the write path**, found with the profiler: `appendfsync always`
