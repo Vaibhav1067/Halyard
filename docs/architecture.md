@@ -104,9 +104,11 @@
   transaction as each command, both when applying replicated writes and when serving
   reads. A node's routing table can be stale; the guard cannot be.
 - **Live migration** of slot `s` from group A to group B:
-  1. B marks `s` as importing; A marks it as migrating; group 0 records the migration.
-  2. For each key: dump it from A, `IMPORTKEY` it into B, then `DELIFEQ` it from A
-     (delete only if unchanged since the dump).
+  1. Group 0 records the migration, B marks `s` as importing, and A marks it as migrating.
+     Group 0 refuses if `s` is already moving elsewhere.
+  2. For each key: `MOVEKEY` freezes it in A and returns its value, `IMPORTKEY` copies it
+     into B, then `DELIFEQ` deletes it from A. While a key is frozen (a few milliseconds)
+     A serves reads and answers writes with `TRYAGAIN`.
   3. Once A has no keys left in `s`, ownership flips.
 
   A key always lives in exactly one group, and new keys go straight to B through `ASK`,
