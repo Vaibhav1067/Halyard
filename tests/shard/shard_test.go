@@ -419,6 +419,18 @@ func TestAskingCoversOneCommand(t *testing.T) {
 // TestLinearizableDuringMigration checks a register history (SET, GET, DEL) for
 // linearizability while the slot holding its keys is migrated between groups.
 func TestLinearizableDuringMigration(t *testing.T) {
+	t.Parallel()
+	migrationHistory(t, false)
+}
+
+// The same, while group leaders keep changing, by hand-over and because a node
+// stalls: a migration must ride through both.
+func TestLinearizableDuringMigrationWithLeaderChanges(t *testing.T) {
+	t.Parallel()
+	migrationHistory(t, true)
+}
+
+func migrationHistory(t *testing.T, churn bool) {
 	duration := 6 * time.Second
 	if testing.Short() {
 		duration = 2 * time.Second
@@ -477,6 +489,35 @@ func TestLinearizableDuringMigration(t *testing.T) {
 				mu.Unlock()
 			}
 		}(id)
+	}
+
+	if churn {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(9, 9))
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(150 * time.Millisecond):
+				}
+				if rng.IntN(8) == 0 {
+					// Stall a node past the election timeout. When it wakes it still
+					// believes it leads, takes writes, and then finds them discarded.
+					nodes[rng.IntN(3)].srv.Router().Host().Pause(500 * time.Millisecond)
+				}
+				g, to := uint32(rng.IntN(4)), raft.NodeID(rng.IntN(3)+1)
+				for _, nd := range nodes { // only the current leader acts on it
+					r := nd.srv.Router()
+					if g == 0 {
+						r.Meta().TransferLeadership(to)
+					} else {
+						r.Groups()[g].Node.TransferLeadership(to)
+					}
+				}
+			}
+		}()
 	}
 
 	admin := newClient(t, nodes[0].peer.ClientAddr)
