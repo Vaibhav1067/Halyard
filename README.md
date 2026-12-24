@@ -16,6 +16,8 @@ redis-cli -c -p 6381 SET user:42 alice     # works with the real redis-cli
 redis-cli -c -p 6382 GET user:42           # any node; -c follows MOVED to the leader
 ```
 
+**Try it in your browser:** [halyard-roan.vercel.app](https://halyard-roan.vercel.app) runs the real Raft code as WebAssembly.
+
 ## Screenshots
 
 **Raft playground** — the production `internal/raft` package compiled to WebAssembly, mid-failover: the leader has
