@@ -67,3 +67,28 @@ func TestTransactionSplitByMigration(t *testing.T) {
 	check("TRYAGAIN", "APPEND {bar}k x", "SET {bar}new y") // one key here, one there
 	check("ASK", "SET {bar}new y", "SET {bar}new2 y")
 }
+
+func TestMetaRejectsConflictingMigrations(t *testing.T) {
+	m := NewMetaSM(3)
+	step := func(want, line string) {
+		t.Helper()
+		var args [][]byte
+		for _, a := range strings.Fields(line) {
+			args = append(args, []byte(a))
+		}
+		if got := string(m.ApplyCommand(0, args)); !strings.HasPrefix(got, want) {
+			t.Fatalf("%s = %q, want %q", line, got, want)
+		}
+	}
+	step("-ERR", "METASET 7 2 3") // stale table: group 1 owns slot 7
+	step("+OK", "METASET 7 1 2")
+	step("+OK", "METASET 7 1 2")  // retry
+	step("-ERR", "METASET 7 1 3") // already moving to group 2
+	step("-ERR", "METASET 7 3 0")
+	step("+OK", "METASET 7 2 0")
+	step("+OK", "METASET 7 2 0") // retry
+	step("-ERR", "METASET 7 1 3")
+	if r := m.Route(7); r != (Route{Owner: 2}) {
+		t.Fatalf("route %+v", r)
+	}
+}

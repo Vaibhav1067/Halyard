@@ -3,6 +3,7 @@ package shard
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -69,7 +70,10 @@ func (m *MetaSM) Ranges() []Range {
 	return out
 }
 
-// ApplyCommand handles METASET slot owner migrating-to.
+// ApplyCommand handles METASET slot owner migrating-to: with a target it starts a
+// migration, with 0 it makes owner the slot's owner. Either is refused unless it
+// follows from the current route, so a coordinator acting on a stale table, or racing
+// another one, cannot strand keys in a group that no longer owns them.
 func (m *MetaSM) ApplyCommand(_ int64, args [][]byte) []byte {
 	if len(args) != 4 || !strings.EqualFold(string(args[0]), "metaset") {
 		return []byte("-ERR invalid metadata command\r\n")
@@ -80,9 +84,16 @@ func (m *MetaSM) ApplyCommand(_ int64, args [][]byte) []byte {
 	if err1 != nil || err2 != nil || err3 != nil || slot < 0 || slot >= NumSlots || owner == 0 {
 		return []byte("-ERR invalid METASET arguments\r\n")
 	}
+	next := Route{Owner: uint32(owner), Migrating: uint32(mig)}
 	m.mu.Lock()
-	m.slots[slot] = Route{Owner: uint32(owner), Migrating: uint32(mig)}
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	cur := m.slots[slot]
+	start := mig != 0 && cur.Owner == next.Owner && (cur.Migrating == 0 || cur.Migrating == next.Migrating)
+	finish := mig == 0 && (cur.Owner == next.Owner && cur.Migrating == 0 || cur.Migrating == next.Owner)
+	if !start && !finish {
+		return fmt.Appendf(nil, "-ERR slot %d is owned by group %d and migrating to group %d (0 = none)\r\n", slot, cur.Owner, cur.Migrating)
+	}
+	m.slots[slot] = next
 	return []byte("+OK\r\n")
 }
 

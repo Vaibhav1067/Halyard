@@ -16,10 +16,10 @@ import (
 // Protocol (every step is a replicated, idempotent command, so re-running
 // Migrate after a crash resumes where it stopped):
 //
-//  1. target: SETSLOT s importing <- serves ASKING requests for s
-//  2. source: SETSLOT s migrating -> keeps serving keys it still has; requests
+//  1. meta:   s owner=source migrating=target (refused if s is already moving elsewhere)
+//  2. target: SETSLOT s importing <- serves ASKING requests for s
+//  3. source: SETSLOT s migrating -> keeps serving keys it still has; requests
 //     for missing keys get "ASK s target"
-//  3. meta:   s owner=source migrating=target
 //  4. repeat until the source has no keys in s:
 //     dump k on source, IMPORTKEY on target, DELIFEQ on source
 //     (delete only if unchanged since the dump; otherwise retry the key)
@@ -49,9 +49,9 @@ func (r *Router) Migrate(slot int, to uint32) (moved int, err error) {
 	}
 	s, f, t := strconv.Itoa(slot), strconv.Itoa(int(from)), strconv.Itoa(int(to))
 	for _, cmd := range [][]string{
+		{"SHARD.META", s, f, t},
 		{"SHARD.SETSLOT", t, s, "importing", f},
 		{"SHARD.SETSLOT", f, s, "migrating", t},
-		{"SHARD.META", s, f, t},
 	} {
 		if _, err := step(cmd...); err != nil {
 			return moved, err
